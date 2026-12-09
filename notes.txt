@@ -1,0 +1,6 @@
+there are roletool,role assistant and role role user,role user makes the request to the model then roleassistant sends the model response and the model response involves the toolcalls and text,the toolcalls are performed by the harness and the result of toolcalss is passed to the model again with role type roletool,and this continues until model does not make any toolcalls or maximum no of tool calss or rounds reached
+
+we create the testserver because genearlly the models api cannot be used for testing as there are lot of condition to taken into control like ratelimit,availabiltiy etc so we build the testserver using httptest package in this way server:=httptest.New(handler) handler handles the http requests come to it and finally we do t.cleanup(server.close()) this is last it closes the server and releases the resources
+
+//gemini adpater
+right know we have Model Interface which has generate method,and we need adpater because the generate takes the harness message/tooldefiniton values and retruens a modelresponse,gemini adpater sits in between it translates the requests to gemini api expected format and the response is again translated to the Model response format by the gemini adapter,the adpater basically to translate the our go struct messages to gemini expected messages and the response of model to our go exptected struct here in modelresponse
