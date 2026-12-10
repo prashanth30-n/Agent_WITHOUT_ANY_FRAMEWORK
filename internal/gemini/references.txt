@@ -1,0 +1,87 @@
+i have used gemini api for calling the llm,and the api references used for implementation are below
+https://aistudio.google.com/api-reference/generate-content
+understanding how gemini expects the request and the how it generates responses back is important when building the adpater here we used gemini so this is gemini adapter 
+
+
+Text response
+A typical response has a candidates array. The generated content is in candidates[0].content.parts; a part can contain text:
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          { "text": "Hello! How can I help?" }
+        ]
+      },
+      "finishReason": "STOP"
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 5,
+    "candidatesTokenCount": 8,
+    "totalTokenCount": 13
+  }
+}
+
+
+When Gemini chooses a function, a part contains functionCall instead. Its args are a JSON object
+
+
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "lookup",
+              "args": { "query": "weather" },
+              "id": "call-123"
+            }
+          }
+        ]
+      },
+      "finishReason": "STOP"
+    }
+  ]
+}
+
+
+
+
+
+The adapter translates that part to a harness ToolCall; Agent.Run dispatches it. After the tool runs, the next Gemini request includes the model’s function call and a tool result, represented in Gemini’s format as a functionResponse part:
+{
+  "contents": [
+    {
+      "role": "user",
+      "parts": [{ "text": "Find the weather." }]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "functionCall": {
+            "name": "lookup",
+            "args": { "query": "weather" },
+            "id": "call-123"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "functionResponse": {
+            "name": "lookup",
+            "response": { "temperature": 20 },
+            "id": "call-123"
+          }
+        }
+      ]
+    }
+  ]
+}

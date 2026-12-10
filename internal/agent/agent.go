@@ -186,7 +186,7 @@ func (a *Agent) Run(ctx context.Context, prompt string) (string, error) {
 
 	messages := []Message{{Role: RoleUser, Content: prompt}}
 	toolCalls := 0
-
+//the main agentic loop
 	for round := 0; ; round++ {
 		response, err := a.model.Generate(ctx, messages, a.registry.Definitions())
 		if err != nil {
@@ -238,7 +238,7 @@ func (a *Agent) Run(ctx context.Context, prompt string) (string, error) {
 				Role:       RoleTool,
 				Content:    result,
 				ToolCallID: call.ID,
-				ToolName:   call.Name,
+				ToolName:   call.Name, //roletool when sending the request to the model whereas role assistant when the model asks harness for the tool calls
 			})
 			toolCalls++
 		}
