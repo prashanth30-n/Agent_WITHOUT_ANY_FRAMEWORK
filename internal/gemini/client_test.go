@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-harness/internal/agent"
 )
@@ -37,7 +38,7 @@ func TestGenerateMapsHarnessMessagesAndTools(t *testing.T) {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"text":"Looking it up."},{"functionCall":{"name":"lookup","args":{"query":"weather"}}}]}}]}`)
+		_, _ = fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"text":"Looking it up."},{"functionCall":{"id":"gemini-call-1","name":"lookup","args":{"query":"weather"}}}]}}]}`)
 	}))
 	t.Cleanup(server.Close)
 
@@ -87,13 +88,15 @@ func TestGenerateMapsHarnessMessagesAndTools(t *testing.T) {
 	if assistant.Role != "model" ||
 		assistant.Parts[0].Text != "I will look that up." ||
 		assistant.Parts[1].FunctionCall == nil ||
-		assistant.Parts[1].FunctionCall.Name != "lookup" {
+		assistant.Parts[1].FunctionCall.Name != "lookup" ||
+		assistant.Parts[1].FunctionCall.ID != "call-1" {
 		t.Fatalf("unexpected assistant content: %#v", assistant)
 	}
 	toolResult := request.Contents[2]
 	if toolResult.Role != "user" ||
 		toolResult.Parts[0].FunctionResponse == nil ||
-		toolResult.Parts[0].FunctionResponse.Name != "lookup" {
+		toolResult.Parts[0].FunctionResponse.Name != "lookup" ||
+		toolResult.Parts[0].FunctionResponse.ID != "call-1" {
 		t.Fatalf("unexpected tool result content: %#v", toolResult)
 	}
 	var response map[string]json.RawMessage
@@ -111,9 +114,32 @@ func TestGenerateMapsHarnessMessagesAndTools(t *testing.T) {
 		t.Fatalf("response text = %q, want %q", got.Text, "Looking it up.")
 	}
 	if len(got.ToolCalls) != 1 ||
+		got.ToolCalls[0].ID != "gemini-call-1" ||
 		got.ToolCalls[0].Name != "lookup" ||
 		string(got.ToolCalls[0].Arguments) != `{"query":"weather"}` {
 		t.Fatalf("response tool calls = %#v, want lookup call", got.ToolCalls)
+	}
+}
+
+func TestFunctionDeclarationUsesGeminiDescriptionKey(t *testing.T) {
+	encoded, err := json.Marshal(functionDeclaration{
+		Name:        "lookup",
+		Description: "Looks up weather.",
+		Parameters:  json.RawMessage(`{"type":"object"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["description"]; !ok {
+		t.Fatalf("function declaration JSON = %s, want lowercase description key", encoded)
+	}
+	if _, ok := fields["Description"]; ok {
+		t.Fatalf("function declaration JSON = %s, want no uppercase Description key", encoded)
 	}
 }
 
@@ -146,11 +172,19 @@ func TestGenerateReturnsProviderStatusError(t *testing.T) {
 
 func TestGeneratePropagatesContextCancellation(t *testing.T) {
 	started := make(chan struct{})
+	release := make(chan struct{})
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
-		<-r.Context().Done()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
 	}))
-	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		close(release)
+		server.Close()
+	})
 
 	client, err := NewClient(Config{
 		APIKey:  "test-key",
@@ -162,16 +196,33 @@ func TestGeneratePropagatesContextCancellation(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	result := make(chan error, 1)
 	go func() {
-		_, err := client.Generate(ctx, []agent.Message{{Role: agent.RoleUser, Content: "hello"}}, nil)
+		_, err := client.Generate(
+			ctx,
+			[]agent.Message{{Role: agent.RoleUser, Content: "hello"}},
+			nil,
+		)
 		result <- err
 	}()
 
-	<-started
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("server did not receive request")
+	}
+
 	cancel()
-	if err := <-result; !errors.Is(err, context.Canceled) {
-		t.Fatalf("Generate() error = %v, want context.Canceled", err)
+
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Generate() error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Generate() did not return after cancellation")
 	}
 }
 
