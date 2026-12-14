@@ -16,7 +16,7 @@ import (
 
 const (
 	defaultBaseURL     = "https://generativelanguage.googleapis.com/v1beta"
-	defaultHTTPTimeout = 60 * time.Second
+	defaultHTTPTimeout = 2 * time.Minute
 	maxResponseBytes   = 1 << 20
 )
 
