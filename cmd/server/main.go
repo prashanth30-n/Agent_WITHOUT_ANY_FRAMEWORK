@@ -4,6 +4,7 @@ import (
 	"agent-harness/internal/agent"
 	"agent-harness/internal/gemini"
 	"agent-harness/internal/httpapi"
+	"agent-harness/internal/tools"
 	"errors"
 	"github.com/joho/godotenv"
 	"log"
@@ -27,6 +28,9 @@ func main() {
 		e.Logger.Fatal(err) //fail fast if there are no api keys then there is no poin calling the gemini server
 	}
 	registry := agent.NewRegistry()
+	if err := tools.RegisterClock(registry); err != nil {
+		e.Logger.Fatal(err)
+	}
 	assistant, err := agent.New(modelClient, registry, agent.Config{
 		MaxToolRounds: 4,
 		MaxToolCalls:  8,

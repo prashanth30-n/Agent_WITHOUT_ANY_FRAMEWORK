@@ -120,10 +120,21 @@ func (c *Client) Generate(ctx context.Context, messages []agent.Message, tools [
 		if !json.Valid(arguments) {
 			return agent.ModelResponse{}, fmt.Errorf("Gemini returned invalid arguments for function %q", responsePart.FunctionCall.Name)
 		}
+		var providerMetadata json.RawMessage
+		if responsePart.ThoughtSignature != "" {
+			metadata, err := json.Marshal(map[string]string{
+				"thoughtSignature": responsePart.ThoughtSignature,
+			})
+			if err != nil {
+				return agent.ModelResponse{}, fmt.Errorf("encoding Gemini thought signature: %w", err)
+			}
+			providerMetadata = metadata
+		}
 		result.ToolCalls = append(result.ToolCalls, agent.ToolCall{
-			ID:        responsePart.FunctionCall.ID,
-			Name:      responsePart.FunctionCall.Name,
-			Arguments: arguments,
+			ID:               responsePart.FunctionCall.ID,
+			Name:             responsePart.FunctionCall.Name,
+			Arguments:        arguments,
+			ProviderMetadata: providerMetadata,
 		})
 	}
 	return result, nil
@@ -159,7 +170,20 @@ func buildRequest(messages []agent.Message, tools []agent.ToolDefinition) (gener
 			if !json.Valid(arguments) {
 				return generateContentRequest{}, fmt.Errorf("tool call %q has invalid JSON arguments", call.Name)
 			}
+			var metadata struct {
+				ThoughtSignature string `json:"thoughtSignature"`
+			}
+			if len(call.ProviderMetadata) > 0 {
+				if err := json.Unmarshal(call.ProviderMetadata, &metadata); err != nil {
+					return generateContentRequest{}, fmt.Errorf(
+						"tool call %q has invalid provider metadata: %w",
+						call.Name,
+						err,
+					)
+				}
+			}
 			item.Parts = append(item.Parts, part{
+				ThoughtSignature: metadata.ThoughtSignature,
 				FunctionCall: &functionCall{
 					ID:   call.ID,
 					Name: call.Name,
@@ -220,6 +244,7 @@ type part struct {
 	Text             string            `json:"text,omitempty"`
 	FunctionCall     *functionCall     `json:"functionCall,omitempty"`
 	FunctionResponse *functionResponse `json:"functionResponse,omitempty"`
+	ThoughtSignature string            `json:"thoughtSignature,omitempty"`
 }
 
 type functionCall struct {

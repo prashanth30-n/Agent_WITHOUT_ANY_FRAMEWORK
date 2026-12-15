@@ -29,16 +29,14 @@ func TestGenerateMapsHarnessMessagesAndTools(t *testing.T) {
 		if got := r.Header.Get("Content-Type"); got != "application/json" {
 			t.Errorf("Content-Type = %q, want application/json", got)
 		}
-
 		var request generateContentRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Errorf("decode request: %v", err)
 		} else {
 			requests <- request
 		}
-
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"text":"Looking it up."},{"functionCall":{"id":"gemini-call-1","name":"lookup","args":{"query":"weather"}}}]}}]}`)
+		_, _ = fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"text":"Looking it up."},{"functionCall":{"id":"gemini-call-1","name":"lookup","args":{"query":"weather"}},"thoughtSignature":"sig-from-gemini"}]}}]}`)
 	}))
 	t.Cleanup(server.Close)
 
@@ -57,9 +55,10 @@ func TestGenerateMapsHarnessMessagesAndTools(t *testing.T) {
 			Role:    agent.RoleAssistant,
 			Content: "I will look that up.",
 			ToolCalls: []agent.ToolCall{{
-				ID:        "call-1",
-				Name:      "lookup",
-				Arguments: json.RawMessage(`{"query":"weather"}`),
+				ID:               "call-1",
+				Name:             "lookup",
+				Arguments:        json.RawMessage(`{"query":"weather"}`),
+				ProviderMetadata: json.RawMessage(`{"thoughtSignature":"sig-to-gemini"}`),
 			}},
 		},
 		{
@@ -89,7 +88,8 @@ func TestGenerateMapsHarnessMessagesAndTools(t *testing.T) {
 		assistant.Parts[0].Text != "I will look that up." ||
 		assistant.Parts[1].FunctionCall == nil ||
 		assistant.Parts[1].FunctionCall.Name != "lookup" ||
-		assistant.Parts[1].FunctionCall.ID != "call-1" {
+		assistant.Parts[1].FunctionCall.ID != "call-1" ||
+		assistant.Parts[1].ThoughtSignature != "sig-to-gemini" {
 		t.Fatalf("unexpected assistant content: %#v", assistant)
 	}
 	toolResult := request.Contents[2]
@@ -118,6 +118,15 @@ func TestGenerateMapsHarnessMessagesAndTools(t *testing.T) {
 		got.ToolCalls[0].Name != "lookup" ||
 		string(got.ToolCalls[0].Arguments) != `{"query":"weather"}` {
 		t.Fatalf("response tool calls = %#v, want lookup call", got.ToolCalls)
+	}
+	var metadata struct {
+		ThoughtSignature string `json:"thoughtSignature"`
+	}
+	if err := json.Unmarshal(got.ToolCalls[0].ProviderMetadata, &metadata); err != nil {
+		t.Fatalf("decode tool-call provider metadata: %v", err)
+	}
+	if metadata.ThoughtSignature != "sig-from-gemini" {
+		t.Fatalf("tool-call thought signature = %q, want signature from Gemini", metadata.ThoughtSignature)
 	}
 }
 

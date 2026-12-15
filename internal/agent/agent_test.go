@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +55,13 @@ func TestRunReturnsFinalModelResponse(t *testing.T) {
 }
 
 func TestRunExecutesToolAndSendsResultBackToModel(t *testing.T) {
+	var logOutput bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logOutput, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(previousLogger)
+	})
+
 	model := &scriptedModel{
 		responses: []ModelResponse{
 			{
@@ -60,6 +69,9 @@ func TestRunExecutesToolAndSendsResultBackToModel(t *testing.T) {
 					ID:        "call-1",
 					Name:      "echo",
 					Arguments: json.RawMessage(`{"text":"hello"}`),
+					ProviderMetadata: json.RawMessage(
+						`{"signature":"opaque"}`,
+					),
 				}},
 			},
 			{Text: "The tool returned hello."},
@@ -108,6 +120,13 @@ func TestRunExecutesToolAndSendsResultBackToModel(t *testing.T) {
 	if got != "The tool returned hello." {
 		t.Fatalf("Run() = %q, want final response", got)
 	}
+	logs := logOutput.String()
+	if !strings.Contains(logs, "tool=echo") || !strings.Contains(logs, "tool_call_id=call-1") {
+		t.Fatalf("tool execution log = %q, want tool name and call ID", logs)
+	}
+	if strings.Contains(logs, `"text":"hello"`) {
+		t.Fatalf("tool execution log contains arguments: %q", logs)
+	}
 	if len(model.requests) != 2 {
 		t.Fatalf("model calls = %d, want 2", len(model.requests))
 	}
@@ -115,6 +134,9 @@ func TestRunExecutesToolAndSendsResultBackToModel(t *testing.T) {
 	secondRequest := model.requests[1]
 	if len(secondRequest) != 3 {
 		t.Fatalf("messages in follow-up = %d, want 3", len(secondRequest))
+	}
+	if got := string(secondRequest[1].ToolCalls[0].ProviderMetadata); got != `{"signature":"opaque"}` {
+		t.Fatalf("tool-call provider metadata = %q, want opaque signature metadata", got)
 	}
 	toolResult := secondRequest[2]
 	if toolResult.Role != RoleTool ||

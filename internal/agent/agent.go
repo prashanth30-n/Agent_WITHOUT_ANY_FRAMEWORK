@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,8 @@ type ToolCall struct {
 	ID        string
 	Name      string
 	Arguments json.RawMessage
+	// ProviderMetadata carries opaque adapter state needed to replay this call.
+	ProviderMetadata json.RawMessage
 }
 
 type ToolDefinition struct {
@@ -63,7 +66,6 @@ type registeredTool struct {
 	definition ToolDefinition
 	handler    ToolHandler
 }
-
 type Registry struct {
 	tools map[string]registeredTool
 }
@@ -220,6 +222,9 @@ func (a *Agent) Run(ctx context.Context, prompt string) (string, error) {
 			cancel()
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return "", ctxErr
+			}
+			if err == nil {
+				slog.Info("agent tool executed", "tool", call.Name, "tool_call_id", call.ID)
 			}
 			if err != nil {
 				switch {
