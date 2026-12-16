@@ -5,7 +5,9 @@ a set of locally registered tools. It is built to make the main agent workflow
 visible: the model requests a tool, the harness validates and runs it, and the
 tool result is sent back to the model.
 
+## Agent loop
 
+![Agent loop diagram](<Screenshot 2026-12-16 225925.png>)
 
 ## Features
 
