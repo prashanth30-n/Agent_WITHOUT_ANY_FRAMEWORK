@@ -26,7 +26,7 @@ tool result is sent back to the model.
   backoff. The overall `Generate` call is capped at three minutes, subject to
   any earlier caller deadline.
 - Response bodies from Gemini are limited to 1 MiB.
-- Local `.env` loading is supported; `.env` is ignored by Git.
+
 
 ## Request flow
 
