@@ -10,14 +10,18 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	defaultBaseURL     = "https://generativelanguage.googleapis.com/v1beta"
-	defaultHTTPTimeout = 2 * time.Minute
-	maxResponseBytes   = 1 << 20
+	defaultBaseURL      = "https://generativelanguage.googleapis.com/v1beta"
+	defaultHTTPTimeout  = 2 * time.Minute
+	maxResponseBytes    = 1 << 20
+	maxGenerateAttempts = 3
+	retryBaseDelay      = 100 * time.Millisecond
+	maxGenerateDuration = 3 * time.Minute
 )
 
 type Config struct {
@@ -69,6 +73,8 @@ func (c *Client) Generate(ctx context.Context, messages []agent.Message, tools [
 	if ctx == nil {
 		return agent.ModelResponse{}, errors.New("context must not be nil")
 	}
+	ctx, cancel := context.WithTimeout(ctx, maxGenerateDuration)
+	defer cancel()
 	requestBody, err := buildRequest(messages, tools)
 	if err != nil {
 		return agent.ModelResponse{}, err
@@ -78,15 +84,32 @@ func (c *Client) Generate(ctx context.Context, messages []agent.Message, tools [
 		return agent.ModelResponse{}, fmt.Errorf("encoding Gemini request: %w", err)
 	}
 	endpoint := c.baseURL + "/models/" + url.PathEscape(c.model) + ":generateContent"
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body)) //we are sending the json body which we marshalled before in form of bytes to gemini servers,the internet communication happens through bytes right
-	if err != nil {
-		return agent.ModelResponse{}, fmt.Errorf("creating gemini request: %w", err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("x-goog-api-key", c.apiKey)
-	response, err := c.httpClient.Do(request)
-	if err != nil {
-		return agent.ModelResponse{}, fmt.Errorf("sending gemini request: %w", err)
+
+	var response *http.Response
+	for attempt := 1; attempt <= maxGenerateAttempts; attempt++ {
+		request, err := http.NewRequestWithContext(
+			ctx,
+			http.MethodPost,
+			endpoint,
+			bytes.NewReader(body),
+		)
+		if err != nil {
+			return agent.ModelResponse{}, fmt.Errorf("creating gemini request: %w", err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("x-goog-api-key", c.apiKey)
+		response, err = c.httpClient.Do(request)
+		if err != nil {
+			return agent.ModelResponse{}, fmt.Errorf("sending gemini request: %w", err)
+		}
+		if response.StatusCode != http.StatusServiceUnavailable || attempt == maxGenerateAttempts {
+			break
+		}
+		_ = response.Body.Close()
+		delay := retryDelay(response.Header.Get("Retry-After"), attempt)
+		if err := waitForRetry(ctx, delay); err != nil {
+			return agent.ModelResponse{}, fmt.Errorf("waiting to retry Gemini request: %w", err)
+		}
 	}
 	defer response.Body.Close()
 	responseBody, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
@@ -139,6 +162,38 @@ func (c *Client) Generate(ctx context.Context, messages []agent.Message, tools [
 	}
 	return result, nil
 
+}
+func waitForRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+func retryDelay(retryAfter string, attempt int) time.Duration {
+	if seconds, err := strconv.ParseInt(strings.TrimSpace(retryAfter), 10, 64); err == nil && seconds >= 0 {
+		maxSeconds := int64(maxGenerateDuration / time.Second)
+		if seconds > maxSeconds {
+			return maxGenerateDuration
+		}
+		return time.Duration(seconds) * time.Second
+	}
+
+	if retryAt, err := http.ParseTime(retryAfter); err == nil {
+		delay := time.Until(retryAt)
+		if delay < 0 {
+			return 0
+		}
+		if delay > maxGenerateDuration {
+			return maxGenerateDuration
+		}
+		return delay
+	}
+
+	return retryBaseDelay * time.Duration(1<<(attempt-1))
 }
 
 func buildRequest(messages []agent.Message, tools []agent.ToolDefinition) (generateContentRequest, error) {

@@ -31,6 +31,9 @@ func main() {
 	if err := tools.RegisterClock(registry); err != nil {
 		e.Logger.Fatal(err)
 	}
+	if err:=tools.RegisterCalculator(registry); err!=nil{
+		e.Logger.Fatal(err)
+	}
 	assistant, err := agent.New(modelClient, registry, agent.Config{
 		MaxToolRounds: 4,
 		MaxToolCalls:  8,
